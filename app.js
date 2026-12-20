@@ -444,6 +444,7 @@ function setStaffCredentials(u, p) {
 
 function fillLoginAndSwitch(u, p) {
   closeModal('modal-new');
+  closeModal('modal-staff');
   handleLogout(true);
   setTimeout(() => {
     setLoginRole('staff');
@@ -1071,6 +1072,7 @@ function renderApp() {
   }
   updatePendingBadges();
   renderStaffDirectory();
+  renderStaffModalList();
   renderLoginStaffQuickList();
   if (window.lucide) lucide.createIcons();
 }
@@ -1695,30 +1697,433 @@ function renderStaffDirectory() {
     const off = state.offices.find(o => o.id === s.officeId);
     const loginUser = s.email || s.username || s.name;
     const loginPass = s.password || 'staff123';
+    const safeId = escapeHtml(s.id);
     return `
       <div class="p-2.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-2 text-xs">
-        <div class="min-w-0">
-          <div class="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+        <div class="min-w-0 flex-1">
+          <div class="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
             <i data-lucide="user" class="w-3.5 h-3.5 text-emerald-500"></i>
             <span>${escapeHtml(s.name)}</span>
             <span class="text-[10px] font-normal text-slate-400">(${escapeHtml(s.role || 'Staff')})</span>
           </div>
           <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            🏢 <strong>Branch:</strong> ${off ? escapeHtml(off.name) + ` (Pin #${off.number})` : 'Unassigned'}
+            Branch: <strong>${off ? escapeHtml(off.name) + ` (Pin #${off.number})` : 'Unassigned'}</strong>
+            ${s.phone ? ` &bull; ${escapeHtml(s.phone)}` : ''}
           </div>
           <div class="text-[11px] font-mono text-slate-600 dark:text-slate-300 mt-1 flex flex-wrap gap-x-3">
-            <span>👤 Username/Email: <strong class="text-blue-600 dark:text-blue-400">${escapeHtml(loginUser)}</strong></span>
-            <span>🔑 Password: <strong class="text-emerald-600 dark:text-emerald-400">${escapeHtml(loginPass)}</strong></span>
+            <span>User: <strong class="text-blue-600 dark:text-blue-400">${escapeHtml(loginUser)}</strong></span>
+            <span>Pass: <strong class="text-emerald-600 dark:text-emerald-400">${escapeHtml(loginPass)}</strong></span>
           </div>
         </div>
-        <button 
-          type="button" 
-          onclick="fillLoginAndSwitch('${escapeHtml(loginUser)}', '${escapeHtml(loginPass)}')" 
-          class="flex-shrink-0 px-2.5 py-1 bg-white dark:bg-slate-700 hover:bg-blue-50 dark:hover:bg-slate-600 text-blue-600 dark:text-blue-300 border border-slate-200 dark:border-slate-600 rounded-lg text-[11px] font-bold shadow-sm cursor-pointer"
-          title="Switch to this staff login"
-        >
-          Test Login &rarr;
+        <div class="flex items-center gap-1 flex-shrink-0">
+          <button
+            type="button"
+            onclick="openEditStaff('${safeId}', true)"
+            title="Edit staff details"
+            class="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition cursor-pointer"
+          >
+            <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+          </button>
+          <button
+            type="button"
+            onclick="deleteStaff('${safeId}')"
+            title="Delete staff member"
+            class="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition cursor-pointer"
+          >
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+          </button>
+          <button 
+            type="button" 
+            onclick="loginAsStaffById('${safeId}')" 
+            class="px-2 py-1 bg-white dark:bg-slate-700 hover:bg-blue-50 dark:hover:bg-slate-600 text-blue-600 dark:text-blue-300 border border-slate-200 dark:border-slate-600 rounded-lg text-[10px] font-bold shadow-sm cursor-pointer"
+            title="Switch to this staff login"
+          >
+            Test Login &rarr;
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+// -------------------------------------------------------------
+// STAFF LIST MANAGEMENT MODAL (VIEW / ADD / EDIT / DELETE)
+// -------------------------------------------------------------
+
+function updateStaffCountBadge() {
+  const count = (state.staff || []).length;
+  const sidebarBadge = document.getElementById('sidebar-staff-count-badge');
+  const modalPill = document.getElementById('staff-modal-count-pill');
+
+  if (sidebarBadge) {
+    sidebarBadge.textContent = count;
+    if (count > 0) sidebarBadge.classList.remove('hidden');
+    else sidebarBadge.classList.add('hidden');
+  }
+  if (modalPill) {
+    modalPill.textContent = count;
+  }
+}
+
+function populateStaffOfficeSelect(selectedOfficeIdValue = '') {
+  const select = document.getElementById('staff-manage-office-select');
+  if (!select) return;
+
+  const opts = [`<option value="">Unassigned</option>`];
+  (state.offices || []).forEach(o => {
+    opts.push(`<option value="${escapeHtml(o.id)}">Pin #${o.number}: ${escapeHtml(o.name)}</option>`);
+  });
+  select.innerHTML = opts.join('');
+  select.value = selectedOfficeIdValue && state.offices.some(o => o.id === selectedOfficeIdValue)
+    ? selectedOfficeIdValue
+    : '';
+}
+
+function openStaffListModal() {
+  populateStaffOfficeSelect();
+  renderStaffModalList();
+  openModal('modal-staff');
+  if (window.lucide) lucide.createIcons();
+}
+
+function openAddStaffForm() {
+  const wrap = document.getElementById('staff-manage-form-wrap');
+  const title = document.getElementById('staff-manage-form-title');
+  const submitBtn = document.getElementById('staff-manage-submit-btn');
+  const idInput = document.getElementById('staff-manage-id');
+  const nameInput = document.getElementById('staff-manage-name');
+  const roleInput = document.getElementById('staff-manage-role');
+  const emailInput = document.getElementById('staff-manage-email');
+  const phoneInput = document.getElementById('staff-manage-phone');
+  const userInput = document.getElementById('staff-manage-username');
+  const passInput = document.getElementById('staff-manage-password');
+
+  if (idInput) idInput.value = '';
+  if (nameInput) nameInput.value = '';
+  if (roleInput) roleInput.value = '';
+  if (emailInput) emailInput.value = '';
+  if (phoneInput) phoneInput.value = '';
+  if (userInput) userInput.value = '';
+  if (passInput) passInput.value = 'staff123';
+  populateStaffOfficeSelect(state.offices[0]?.id || '');
+
+  if (title) {
+    title.innerHTML = `<i data-lucide="user-plus" class="w-4 h-4"></i><span>Add New Staff Member</span>`;
+  }
+  if (submitBtn) {
+    submitBtn.innerHTML = `<i data-lucide="user-plus" class="w-4 h-4"></i><span>Add Staff</span>`;
+  }
+  if (wrap) wrap.classList.remove('hidden');
+  if (window.lucide) lucide.createIcons();
+  if (nameInput) setTimeout(() => nameInput.focus(), 60);
+}
+
+function openEditStaff(staffId, openListModal = false) {
+  const staff = (state.staff || []).find(s => s.id === staffId);
+  if (!staff) {
+    showToast('Staff member not found.', 'error');
+    return;
+  }
+
+  if (openListModal) {
+    closeModal('modal-new');
+    openStaffListModal();
+  }
+
+  const wrap = document.getElementById('staff-manage-form-wrap');
+  const title = document.getElementById('staff-manage-form-title');
+  const submitBtn = document.getElementById('staff-manage-submit-btn');
+  const idInput = document.getElementById('staff-manage-id');
+  const nameInput = document.getElementById('staff-manage-name');
+  const roleInput = document.getElementById('staff-manage-role');
+  const emailInput = document.getElementById('staff-manage-email');
+  const phoneInput = document.getElementById('staff-manage-phone');
+  const userInput = document.getElementById('staff-manage-username');
+  const passInput = document.getElementById('staff-manage-password');
+
+  if (idInput) idInput.value = staff.id;
+  if (nameInput) nameInput.value = staff.name || '';
+  if (roleInput) roleInput.value = staff.role || '';
+  if (emailInput) emailInput.value = staff.email || '';
+  if (phoneInput) phoneInput.value = staff.phone || '';
+  if (userInput) userInput.value = staff.username || '';
+  if (passInput) passInput.value = staff.password || 'staff123';
+  populateStaffOfficeSelect(staff.officeId || '');
+
+  if (title) {
+    title.innerHTML = `<i data-lucide="edit-3" class="w-4 h-4 text-amber-500"></i><span>Edit Staff: ${escapeHtml(staff.name)}</span>`;
+  }
+  if (submitBtn) {
+    submitBtn.innerHTML = `<i data-lucide="check" class="w-4 h-4"></i><span>Save Changes</span>`;
+  }
+  if (wrap) wrap.classList.remove('hidden');
+  if (window.lucide) lucide.createIcons();
+  if (nameInput) setTimeout(() => nameInput.focus(), 60);
+}
+
+function cancelStaffForm() {
+  const wrap = document.getElementById('staff-manage-form-wrap');
+  const form = document.getElementById('staff-manage-form');
+  const idInput = document.getElementById('staff-manage-id');
+  if (idInput) idInput.value = '';
+  if (form) form.reset();
+  if (wrap) wrap.classList.add('hidden');
+}
+
+function syncOfficeLinksForStaff(staffMember, previousOfficeId = '') {
+  // Unlink previous office if it still references this staff member and changed
+  if (previousOfficeId && previousOfficeId !== staffMember.officeId) {
+    const prevOff = state.offices.find(o => o.id === previousOfficeId);
+    if (prevOff && prevOff.staffId === staffMember.id) {
+      prevOff.staffId = '';
+      prevOff.staffName = '';
+      prevOff.staffPhone = '';
+      prevOff.staffEmail = '';
+    }
+  }
+
+  // Link/update assigned office
+  if (staffMember.officeId) {
+    const newOff = state.offices.find(o => o.id === staffMember.officeId);
+    if (newOff) {
+      newOff.staffId = staffMember.id;
+      newOff.staffName = staffMember.name;
+      newOff.staffPhone = staffMember.phone;
+      newOff.staffEmail = staffMember.email;
+    }
+  }
+
+  // Also refresh any other offices pointing to this staffId
+  state.offices.forEach(o => {
+    if (o.staffId === staffMember.id) {
+      if (o.id !== staffMember.officeId) {
+        o.staffId = '';
+        o.staffName = '';
+        o.staffPhone = '';
+        o.staffEmail = '';
+      } else {
+        o.staffName = staffMember.name;
+        o.staffPhone = staffMember.phone;
+        o.staffEmail = staffMember.email;
+      }
+    }
+  });
+}
+
+function handleStaffManageSubmit(e) {
+  e.preventDefault();
+  const id = document.getElementById('staff-manage-id')?.value.trim() || '';
+  const name = document.getElementById('staff-manage-name')?.value.trim() || '';
+  const role = document.getElementById('staff-manage-role')?.value.trim() || 'Staff In-Charge';
+  const email = document.getElementById('staff-manage-email')?.value.trim() || '';
+  const phone = document.getElementById('staff-manage-phone')?.value.trim() || '';
+  const officeId = document.getElementById('staff-manage-office-select')?.value || '';
+  const rawUsername = document.getElementById('staff-manage-username')?.value.trim() || '';
+  const password = document.getElementById('staff-manage-password')?.value.trim() || 'staff123';
+
+  if (!name) {
+    alert('Staff Name is required!');
+    return;
+  }
+
+  const computedUsername = rawUsername || (email ? email.split('@')[0] : name.toLowerCase().replace(/\s+/g, ''));
+  const computedEmail = email || `${name.toLowerCase().replace(/\s+/g, '.')}@aurora.com`;
+
+  if (id) {
+    const existing = state.staff.find(s => s.id === id);
+    if (!existing) {
+      showToast('Staff member not found.', 'error');
+      return;
+    }
+    const prevOfficeId = existing.officeId || '';
+    existing.name = name;
+    existing.role = role;
+    existing.email = computedEmail;
+    existing.phone = phone;
+    existing.username = computedUsername;
+    existing.password = password;
+    existing.officeId = officeId;
+
+    syncOfficeLinksForStaff(existing, prevOfficeId);
+    saveData();
+    cancelStaffForm();
+    renderApp();
+    if (typeof renderGoogleMarkers === 'function') renderGoogleMarkers();
+    if (typeof renderMapMarkers === 'function') renderMapMarkers();
+    if (typeof renderSketchMap === 'function') renderSketchMap();
+    showToast(`Updated staff "${name}"!`, 'success');
+  } else {
+    const staffId = 'stf-' + Date.now();
+    const newStaff = {
+      id: staffId,
+      name,
+      username: computedUsername,
+      role,
+      email: computedEmail,
+      phone: phone || '',
+      officeId,
+      password
+    };
+    state.staff.push(newStaff);
+    syncOfficeLinksForStaff(newStaff);
+    saveData();
+    cancelStaffForm();
+    renderApp();
+    if (typeof renderGoogleMarkers === 'function') renderGoogleMarkers();
+    if (typeof renderMapMarkers === 'function') renderMapMarkers();
+    if (typeof renderSketchMap === 'function') renderSketchMap();
+    showToast(`Added staff "${name}"! Login password: "${password}"`, 'success');
+  }
+}
+
+function deleteStaff(staffId) {
+  const idx = (state.staff || []).findIndex(s => s.id === staffId);
+  if (idx === -1) return;
+
+  const staff = state.staff[idx];
+  const off = state.offices.find(o => o.id === staff.officeId || o.staffId === staff.id);
+  const msg = off
+    ? `Delete staff member "${staff.name}"?\nThey will be unassigned from "${off.name}".`
+    : `Delete staff member "${staff.name}"?`;
+
+  if (!confirm(msg)) return;
+
+  state.staff.splice(idx, 1);
+
+  state.offices.forEach(o => {
+    if (o.staffId === staff.id) {
+      o.staffId = '';
+      o.staffName = '';
+      o.staffPhone = '';
+      o.staffEmail = '';
+    }
+  });
+
+  // If currently editing this staff member, close the edit form
+  const editingId = document.getElementById('staff-manage-id')?.value;
+  if (editingId === staff.id) {
+    cancelStaffForm();
+  }
+
+  saveData();
+  renderApp();
+  if (typeof renderGoogleMarkers === 'function') renderGoogleMarkers();
+  if (typeof renderMapMarkers === 'function') renderMapMarkers();
+  if (typeof renderSketchMap === 'function') renderSketchMap();
+  showToast(`Deleted staff "${staff.name}".`, 'info');
+}
+
+function loginAsStaffById(staffId) {
+  const staff = (state.staff || []).find(s => s.id === staffId);
+  if (!staff) return;
+  const loginUser = staff.email || staff.username || staff.name;
+  const loginPass = staff.password || 'staff123';
+  fillLoginAndSwitch(loginUser, loginPass);
+}
+
+function renderStaffModalList() {
+  updateStaffCountBadge();
+  const container = document.getElementById('staff-modal-list');
+  if (!container) return;
+
+  const searchVal = (document.getElementById('staff-modal-search-input')?.value || '').trim().toLowerCase();
+  const list = (state.staff || []).filter(s => {
+    if (!searchVal) return true;
+    const off = state.offices.find(o => o.id === s.officeId);
+    const haystack = [
+      s.name, s.role, s.email, s.phone, s.username,
+      off ? `${off.name} pin #${off.number}` : 'unassigned'
+    ].join(' ').toLowerCase();
+    return haystack.includes(searchVal);
+  });
+
+  if (!state.staff || state.staff.length === 0) {
+    container.innerHTML = `
+      <div class="h-full min-h-[180px] flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+        <div class="w-12 h-12 rounded-2xl bg-cyan-100 dark:bg-cyan-950 flex items-center justify-center text-cyan-600 mb-3">
+          <i data-lucide="users" class="w-6 h-6"></i>
+        </div>
+        <h4 class="text-sm font-bold text-slate-800 dark:text-slate-100 mb-1">No Staff Members Yet</h4>
+        <p class="text-xs text-slate-400 max-w-xs mb-4">Add your branch staff members here to assign offices and manage login credentials.</p>
+        <button type="button" onclick="openAddStaffForm()" class="px-4 py-2 bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-bold rounded-xl shadow-md inline-flex items-center gap-1.5 cursor-pointer">
+          <i data-lucide="user-plus" class="w-4 h-4"></i>
+          <span>Add First Staff</span>
         </button>
+      </div>
+    `;
+    return;
+  }
+
+  if (list.length === 0) {
+    container.innerHTML = `
+      <div class="p-8 text-center text-xs text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+        No staff members match "<strong>${escapeHtml(searchVal)}</strong>".
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = list.map(s => {
+    const off = state.offices.find(o => o.id === s.officeId);
+    const loginUser = s.email || s.username || s.name;
+    const loginPass = s.password || 'staff123';
+    const safeId = escapeHtml(s.id);
+    const initials = (s.name || 'S').trim().split(/\s+/).slice(0, 2).map(p => p[0]).join('').toUpperCase();
+
+    return `
+      <div class="p-3.5 bg-slate-50 dark:bg-slate-800/60 hover:bg-white dark:hover:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition shadow-xs">
+        <div class="flex items-start gap-3 min-w-0 flex-1">
+          <div class="w-10 h-10 rounded-xl bg-cyan-100 dark:bg-cyan-950 text-cyan-700 dark:text-cyan-300 font-black text-xs flex items-center justify-center flex-shrink-0 border border-cyan-200 dark:border-cyan-900">
+            ${escapeHtml(initials)}
+          </div>
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h4 class="font-extrabold text-sm text-slate-900 dark:text-white truncate">${escapeHtml(s.name)}</h4>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200">${escapeHtml(s.role || 'Staff')}</span>
+              ${off
+                ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300">Pin #${off.number}: ${escapeHtml(off.name)}</span>`
+                : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300">Unassigned</span>`
+              }
+            </div>
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+              ${s.phone ? `<span class="flex items-center gap-1"><i data-lucide="phone" class="w-3 h-3"></i>${escapeHtml(s.phone)}</span>` : ''}
+              ${s.email ? `<span class="flex items-center gap-1"><i data-lucide="mail" class="w-3 h-3"></i>${escapeHtml(s.email)}</span>` : ''}
+            </div>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+              <span>User: <strong class="text-blue-600 dark:text-blue-400">${escapeHtml(loginUser)}</strong></span>
+              <span>Pass: <strong class="text-emerald-600 dark:text-emerald-400">${escapeHtml(loginPass)}</strong></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5 flex-shrink-0 self-end sm:self-center">
+          <button
+            type="button"
+            onclick="openEditStaff('${safeId}')"
+            class="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+            title="Edit staff details"
+          >
+            <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+            <span>Edit</span>
+          </button>
+          <button
+            type="button"
+            onclick="deleteStaff('${safeId}')"
+            class="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/60 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+            title="Delete staff member"
+          >
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Del</span>
+          </button>
+          <button
+            type="button"
+            onclick="loginAsStaffById('${safeId}')"
+            class="px-2.5 py-1.5 bg-white dark:bg-slate-700 hover:bg-blue-50 dark:hover:bg-slate-600 text-blue-600 dark:text-blue-300 border border-slate-200 dark:border-slate-600 rounded-lg text-[11px] font-bold shadow-xs transition cursor-pointer"
+            title="Test this staff login"
+          >
+            Login &rarr;
+          </button>
+        </div>
       </div>
     `;
   }).join('');
@@ -1728,6 +2133,14 @@ window.openStaffAskModal = openStaffAskModal;
 window.openStaffAskModalForComponent = openStaffAskModalForComponent;
 window.renderStaffPortal = renderStaffPortal;
 window.renderStaffDirectory = renderStaffDirectory;
+window.renderStaffModalList = renderStaffModalList;
+window.openStaffListModal = openStaffListModal;
+window.openAddStaffForm = openAddStaffForm;
+window.openEditStaff = openEditStaff;
+window.cancelStaffForm = cancelStaffForm;
+window.handleStaffManageSubmit = handleStaffManageSubmit;
+window.deleteStaff = deleteStaff;
+window.loginAsStaffById = loginAsStaffById;
 
 // Right Panel: Office List (1, 2, 3...)
 function renderOfficeList() {
@@ -3904,6 +4317,8 @@ function openView(viewName) {
     openModal('modal-received');
   } else if (viewName === 'history') {
     openModal('modal-history');
+  } else if (viewName === 'staff') {
+    openStaffListModal();
   } else if (viewName === 'new') {
     openModal('modal-new');
     switchNewTab('comp');
@@ -3915,6 +4330,7 @@ function openModal(modalId) {
   if (m) {
     m.classList.remove('hidden');
     m.classList.add('flex');
+    win11RegisterOpenModal(modalId);
     if (window.lucide) lucide.createIcons();
   }
 }
@@ -3924,6 +4340,7 @@ function closeModal(modalId) {
   if (m) {
     m.classList.add('hidden');
     m.classList.remove('flex');
+    win11RegisterCloseModal(modalId);
   }
 }
 
@@ -3961,6 +4378,11 @@ function setupEventListeners() {
   document.getElementById('new-comp-form')?.addEventListener('submit', handleNewComponentSubmit);
   document.getElementById('new-off-form')?.addEventListener('submit', handleNewOfficeSubmit);
   document.getElementById('new-staff-form')?.addEventListener('submit', handleNewStaffSubmit);
+  document.getElementById('staff-manage-form')?.addEventListener('submit', handleStaffManageSubmit);
+  document.getElementById('staff-modal-search-input')?.addEventListener('input', () => {
+    renderStaffModalList();
+    if (window.lucide) lucide.createIcons();
+  });
   document.getElementById('quick-stock-form')?.addEventListener('submit', handleQuickStockSubmit);
   document.getElementById('import-file-input')?.addEventListener('change', handleFileImport);
 
@@ -4061,6 +4483,10 @@ function setupEventListeners() {
       row.style.display = (!q || text.includes(q)) ? '' : 'none';
     });
   });
+
+  // Initialize Windows 11 Page Resizers & Window Controls
+  initWin11PageResizers();
+  initWin11WindowManager();
 }
 
 function showToast(msg, type = 'info') {
@@ -4076,6 +4502,537 @@ function showToast(msg, type = 'info') {
     toast.classList.add('translate-y-24', 'opacity-0');
     toast.classList.remove('translate-y-0', 'opacity-100');
   }, 2500);
+}
+
+// =========================================================
+// WINDOWS 11 PAGE RESIZERS & WINDOW MANAGER SYSTEM
+// =========================================================
+
+let win11TopZIndex = 60;
+const win11ModalsMeta = {
+  'modal-asking': { title: 'Component Requests', icon: 'hand' },
+  'modal-moving': { title: 'Stock Transfer', icon: 'arrow-left-right' },
+  'modal-edit-component': { title: 'Edit Component', icon: 'edit-3' },
+  'modal-received': { title: 'Receive Stock', icon: 'package-plus' },
+  'modal-history': { title: 'Activity History', icon: 'history' },
+  'modal-staff': { title: 'Staff List', icon: 'users' },
+  'modal-new': { title: 'Creation Suite', icon: 'plus-circle' }
+};
+
+const win11OpenModals = new Map();
+
+function initWin11PageResizers() {
+  const resizer = document.getElementById('page-layout-resizer');
+  const rightAside = document.getElementById('right-panel-aside');
+  if (resizer && rightAside) {
+    // Restore saved width from localStorage
+    const savedWidth = parseInt(localStorage.getItem('aurora_aside_width'), 10);
+    if (savedWidth && window.innerWidth >= 768) {
+      const clamped = Math.max(280, Math.min(Math.floor(window.innerWidth * 0.82), savedWidth));
+      rightAside.style.width = clamped + 'px';
+      if (typeof leafletMap !== 'undefined' && leafletMap) {
+        setTimeout(() => leafletMap.invalidateSize(), 150);
+      }
+    }
+
+    let isDragging = false;
+    let startX = 0;
+    let startWidth = 0;
+
+    const onPointerDown = (e) => {
+      isDragging = true;
+      startX = e.clientX || (e.touches && e.touches[0].clientX) || 0;
+      startWidth = rightAside.offsetWidth;
+      resizer.classList.add('is-dragging');
+      document.body.classList.add('select-none');
+      document.body.style.cursor = 'col-resize';
+      window.addEventListener('mousemove', onPointerMove, { passive: false });
+      window.addEventListener('touchmove', onPointerMove, { passive: false });
+      window.addEventListener('mouseup', onPointerUp);
+      window.addEventListener('touchend', onPointerUp);
+    };
+
+    const onPointerMove = (e) => {
+      if (!isDragging) return;
+      if (e.cancelable) e.preventDefault();
+      const currentX = e.clientX || (e.touches && e.touches[0].clientX) || startX;
+      const delta = currentX - startX;
+      // Since aside is on right, dragging left increases width
+      const newWidth = Math.max(280, Math.min(Math.floor(window.innerWidth * 0.82), startWidth - delta));
+      rightAside.style.width = newWidth + 'px';
+      if (typeof leafletMap !== 'undefined' && leafletMap) {
+        leafletMap.invalidateSize();
+      }
+    };
+
+    const onPointerUp = () => {
+      if (!isDragging) return;
+      isDragging = false;
+      resizer.classList.remove('is-dragging');
+      document.body.classList.remove('select-none');
+      document.body.style.cursor = '';
+      window.removeEventListener('mousemove', onPointerMove);
+      window.removeEventListener('touchmove', onPointerMove);
+      window.removeEventListener('mouseup', onPointerUp);
+      window.removeEventListener('touchend', onPointerUp);
+      localStorage.setItem('aurora_aside_width', rightAside.offsetWidth);
+      if (typeof leafletMap !== 'undefined' && leafletMap) {
+        leafletMap.invalidateSize();
+      }
+    };
+
+    resizer.addEventListener('mousedown', onPointerDown);
+    resizer.addEventListener('touchstart', onPointerDown, { passive: true });
+
+    // Double click to toggle 50:50 split vs default 430px
+    resizer.addEventListener('dblclick', () => {
+      const currentW = rightAside.offsetWidth;
+      const halfW = Math.floor(window.innerWidth * 0.5);
+      if (Math.abs(currentW - 430) < 40) {
+        rightAside.style.width = halfW + 'px';
+        localStorage.setItem('aurora_aside_width', halfW);
+        showToast('✓ Split 50 / 50 (Windows 11 Snap)', 'info');
+      } else {
+        rightAside.style.width = '430px';
+        localStorage.setItem('aurora_aside_width', '430');
+        showToast('✓ Reset to Default Width (430px)', 'info');
+      }
+      if (typeof leafletMap !== 'undefined' && leafletMap) {
+        leafletMap.invalidateSize();
+      }
+    });
+  }
+
+  // Horizontal splitter for Office List vs Components
+  const hSplitter = document.getElementById('office-list-h-splitter');
+  const officeListContainer = document.getElementById('office-list-container');
+  if (hSplitter && officeListContainer) {
+    const savedH = parseInt(localStorage.getItem('aurora_office_list_height'), 10);
+    if (savedH) {
+      officeListContainer.style.maxHeight = savedH + 'px';
+    }
+
+    let isHDragging = false;
+    let startY = 0;
+    let startHeight = 0;
+
+    const onHDown = (e) => {
+      isHDragging = true;
+      startY = e.clientY || (e.touches && e.touches[0].clientY) || 0;
+      startHeight = officeListContainer.offsetHeight;
+      hSplitter.classList.add('is-dragging');
+      document.body.classList.add('select-none');
+      document.body.style.cursor = 'row-resize';
+      window.addEventListener('mousemove', onHMove, { passive: false });
+      window.addEventListener('touchmove', onHMove, { passive: false });
+      window.addEventListener('mouseup', onHUp);
+      window.addEventListener('touchend', onHUp);
+    };
+
+    const onHMove = (e) => {
+      if (!isHDragging) return;
+      if (e.cancelable) e.preventDefault();
+      const currentY = e.clientY || (e.touches && e.touches[0].clientY) || startY;
+      const delta = currentY - startY;
+      const newHeight = Math.max(70, Math.min(460, startHeight + delta));
+      officeListContainer.style.maxHeight = newHeight + 'px';
+    };
+
+    const onHUp = () => {
+      if (!isHDragging) return;
+      isHDragging = false;
+      hSplitter.classList.remove('is-dragging');
+      document.body.classList.remove('select-none');
+      document.body.style.cursor = '';
+      window.removeEventListener('mousemove', onHMove);
+      window.removeEventListener('touchmove', onHMove);
+      window.removeEventListener('mouseup', onHUp);
+      window.removeEventListener('touchend', onHUp);
+      localStorage.setItem('aurora_office_list_height', officeListContainer.offsetHeight);
+    };
+
+    hSplitter.addEventListener('mousedown', onHDown);
+    hSplitter.addEventListener('touchstart', onHDown, { passive: true });
+
+    hSplitter.addEventListener('dblclick', () => {
+      officeListContainer.style.maxHeight = '144px';
+      localStorage.removeItem('aurora_office_list_height');
+      showToast('✓ Office List Height Reset', 'info');
+    });
+  }
+
+  // Close snap menu if clicked outside
+  window.addEventListener('click', (e) => {
+    const snapBtn = document.getElementById('win11-snap-btn');
+    const snapMenu = document.getElementById('win11-snap-menu');
+    if (snapMenu && !snapMenu.classList.contains('hidden')) {
+      if (!snapMenu.contains(e.target) && !snapBtn?.contains(e.target)) {
+        snapMenu.classList.add('hidden');
+      }
+    }
+  });
+}
+
+function toggleWin11SnapMenu() {
+  const menu = document.getElementById('win11-snap-menu');
+  if (menu) {
+    menu.classList.toggle('hidden');
+    if (window.lucide) lucide.createIcons();
+  }
+}
+
+function applyWin11SnapLayout(mode) {
+  const rightAside = document.getElementById('right-panel-aside');
+  const menu = document.getElementById('win11-snap-menu');
+  if (menu) menu.classList.add('hidden');
+  if (!rightAside) return;
+
+  const totalW = window.innerWidth;
+  if (mode === '50-50') {
+    const target = Math.floor(totalW * 0.5);
+    rightAside.style.width = target + 'px';
+    localStorage.setItem('aurora_aside_width', target);
+    showToast('✓ Windows 11 Snap: Split 50 / 50', 'info');
+  } else if (mode === '70-30') {
+    const target = Math.max(280, Math.floor(totalW * 0.28));
+    rightAside.style.width = target + 'px';
+    localStorage.setItem('aurora_aside_width', target);
+    showToast('✓ Windows 11 Snap: Wide Map View', 'info');
+  } else if (mode === '30-70') {
+    const target = Math.min(Math.floor(totalW * 0.68), totalW - 280);
+    rightAside.style.width = target + 'px';
+    localStorage.setItem('aurora_aside_width', target);
+    showToast('✓ Windows 11 Snap: Wide Inventory View', 'info');
+  } else if (mode === 'default') {
+    rightAside.style.width = '430px';
+    localStorage.setItem('aurora_aside_width', '430');
+    showToast('✓ Windows 11 Snap: Default Layout (430px)', 'info');
+  }
+
+  if (typeof leafletMap !== 'undefined' && leafletMap) {
+    setTimeout(() => leafletMap.invalidateSize(), 60);
+  }
+}
+
+function toggleWin11Fullscreen() {
+  const menu = document.getElementById('win11-snap-menu');
+  if (menu) menu.classList.add('hidden');
+  const txt = document.getElementById('fullscreen-btn-text');
+
+  if (!document.fullscreenElement) {
+    document.documentElement.requestFullscreen?.().catch(() => {});
+    if (txt) txt.textContent = 'Exit Fullscreen';
+    showToast('✓ Entered Fullscreen Mode (Windows 11)', 'info');
+  } else {
+    document.exitFullscreen?.().catch(() => {});
+    if (txt) txt.textContent = 'Toggle Fullscreen Page';
+    showToast('Exited Fullscreen', 'info');
+  }
+}
+
+function initWin11WindowManager() {
+  document.querySelectorAll('.win11-window').forEach(windowCard => {
+    if (windowCard.dataset.win11Inited) return;
+    windowCard.dataset.win11Inited = 'true';
+
+    const modalOuter = windowCard.closest('[id^="modal-"]');
+    const modalId = modalOuter ? modalOuter.id : '';
+
+    // Bring to front on click
+    windowCard.addEventListener('mousedown', () => {
+      win11BringToFront(windowCard, modalId);
+    });
+
+    // 1. Draggable Titlebar
+    const titlebar = windowCard.querySelector('.win11-titlebar');
+    if (titlebar) {
+      let isDragging = false;
+      let startX = 0, startY = 0;
+      let initialLeft = 0, initialTop = 0;
+
+      const onTitleDown = (e) => {
+        if (e.target.closest('button, input, select, textarea, a, .win11-window-controls')) return;
+        if (windowCard.classList.contains('is-maximized')) return;
+
+        isDragging = true;
+        win11BringToFront(windowCard, modalId);
+
+        const clientX = e.clientX || (e.touches && e.touches[0].clientX) || 0;
+        const clientY = e.clientY || (e.touches && e.touches[0].clientY) || 0;
+        startX = clientX;
+        startY = clientY;
+
+        const rect = windowCard.getBoundingClientRect();
+        initialLeft = rect.left;
+        initialTop = rect.top;
+
+        // Switch to fixed coordinates
+        windowCard.style.position = 'fixed';
+        windowCard.style.margin = '0';
+        windowCard.style.transform = 'none';
+        windowCard.style.left = initialLeft + 'px';
+        windowCard.style.top = initialTop + 'px';
+        windowCard.style.width = rect.width + 'px';
+
+        document.body.classList.add('select-none');
+        document.body.style.cursor = 'grabbing';
+
+        window.addEventListener('mousemove', onTitleMove, { passive: false });
+        window.addEventListener('touchmove', onTitleMove, { passive: false });
+        window.addEventListener('mouseup', onTitleUp);
+        window.addEventListener('touchend', onTitleUp);
+      };
+
+      const onTitleMove = (e) => {
+        if (!isDragging) return;
+        if (e.cancelable) e.preventDefault();
+        const clientX = e.clientX || (e.touches && e.touches[0].clientX) || startX;
+        const clientY = e.clientY || (e.touches && e.touches[0].clientY) || startY;
+
+        const dx = clientX - startX;
+        const dy = clientY - startY;
+
+        const newLeft = Math.max(8, Math.min(window.innerWidth - 120, initialLeft + dx));
+        const newTop = Math.max(8, Math.min(window.innerHeight - 60, initialTop + dy));
+
+        windowCard.style.left = newLeft + 'px';
+        windowCard.style.top = newTop + 'px';
+      };
+
+      const onTitleUp = () => {
+        if (!isDragging) return;
+        isDragging = false;
+        document.body.classList.remove('select-none');
+        document.body.style.cursor = '';
+        window.removeEventListener('mousemove', onTitleMove);
+        window.removeEventListener('touchmove', onTitleMove);
+        window.removeEventListener('mouseup', onTitleUp);
+        window.removeEventListener('touchend', onTitleUp);
+      };
+
+      titlebar.addEventListener('mousedown', onTitleDown);
+      titlebar.addEventListener('touchstart', onTitleDown, { passive: true });
+
+      // Double click titlebar to toggle maximize
+      titlebar.addEventListener('dblclick', (e) => {
+        if (e.target.closest('button, input, select, textarea, a, .win11-window-controls')) return;
+        if (modalId) win11ToggleMaximizeModal(modalId);
+      });
+    }
+
+    // 2. Corner Resize Grip
+    const grip = windowCard.querySelector('.win11-resize-grip');
+    if (grip) {
+      let isResizing = false;
+      let startX = 0, startY = 0;
+      let startW = 0, startH = 0;
+
+      const onGripDown = (e) => {
+        if (windowCard.classList.contains('is-maximized')) return;
+        isResizing = true;
+        win11BringToFront(windowCard, modalId);
+
+        const clientX = e.clientX || (e.touches && e.touches[0].clientX) || 0;
+        const clientY = e.clientY || (e.touches && e.touches[0].clientY) || 0;
+        startX = clientX;
+        startY = clientY;
+
+        const rect = windowCard.getBoundingClientRect();
+        startW = rect.width;
+        startH = rect.height;
+
+        windowCard.style.position = 'fixed';
+        windowCard.style.margin = '0';
+        windowCard.style.transform = 'none';
+        windowCard.style.left = rect.left + 'px';
+        windowCard.style.top = rect.top + 'px';
+        windowCard.style.maxWidth = 'none';
+        windowCard.style.maxHeight = 'none';
+
+        document.body.classList.add('select-none');
+        document.body.style.cursor = 'nwse-resize';
+
+        window.addEventListener('mousemove', onGripMove, { passive: false });
+        window.addEventListener('touchmove', onGripMove, { passive: false });
+        window.addEventListener('mouseup', onGripUp);
+        window.addEventListener('touchend', onGripUp);
+      };
+
+      const onGripMove = (e) => {
+        if (!isResizing) return;
+        if (e.cancelable) e.preventDefault();
+        const clientX = e.clientX || (e.touches && e.touches[0].clientX) || startX;
+        const clientY = e.clientY || (e.touches && e.touches[0].clientY) || startY;
+
+        const newW = Math.max(300, Math.min(window.innerWidth - 20, startW + (clientX - startX)));
+        const newH = Math.max(180, Math.min(window.innerHeight - 20, startH + (clientY - startY)));
+
+        windowCard.style.width = newW + 'px';
+        windowCard.style.height = newH + 'px';
+      };
+
+      const onGripUp = () => {
+        if (!isResizing) return;
+        isResizing = false;
+        document.body.classList.remove('select-none');
+        document.body.style.cursor = '';
+        window.removeEventListener('mousemove', onGripMove);
+        window.removeEventListener('touchmove', onGripMove);
+        window.removeEventListener('mouseup', onGripUp);
+        window.removeEventListener('touchend', onGripUp);
+      };
+
+      grip.addEventListener('mousedown', onGripDown);
+      grip.addEventListener('touchstart', onGripDown, { passive: true });
+    }
+  });
+}
+
+function win11BringToFront(windowCard, modalId) {
+  if (!windowCard) return;
+  win11TopZIndex += 2;
+  const modalOuter = windowCard.closest('[id^="modal-"]');
+  if (modalOuter) {
+    modalOuter.style.zIndex = win11TopZIndex;
+  }
+  windowCard.style.zIndex = win11TopZIndex + 1;
+  updateWin11Taskbar();
+}
+
+function win11RegisterOpenModal(modalId) {
+  const meta = win11ModalsMeta[modalId] || { title: modalId.replace('modal-', ''), icon: 'app-window' };
+  win11OpenModals.set(modalId, {
+    modalId,
+    title: meta.title,
+    icon: meta.icon,
+    isMinimized: false,
+    isMaximized: false
+  });
+
+  const m = document.getElementById(modalId);
+  const card = m?.querySelector('.win11-window');
+  if (card) {
+    card.style.display = '';
+    win11BringToFront(card, modalId);
+  }
+  initWin11WindowManager();
+  updateWin11Taskbar();
+}
+
+function win11RegisterCloseModal(modalId) {
+  win11OpenModals.delete(modalId);
+  const m = document.getElementById(modalId);
+  const card = m?.querySelector('.win11-window');
+  if (card) {
+    card.style.display = '';
+    card.classList.remove('is-maximized');
+  }
+  updateWin11Taskbar();
+}
+
+function win11MinimizeModal(modalId) {
+  const info = win11OpenModals.get(modalId);
+  if (info) {
+    info.isMinimized = true;
+  }
+  const m = document.getElementById(modalId);
+  const card = m?.querySelector('.win11-window');
+  if (card) {
+    card.style.display = 'none';
+  }
+  if (m) {
+    m.classList.remove('flex');
+    m.classList.add('hidden');
+  }
+  updateWin11Taskbar();
+  showToast(`Minimized "${info?.title || 'Window'}" to Taskbar`, 'info');
+}
+
+function win11RestoreModal(modalId) {
+  const info = win11OpenModals.get(modalId);
+  if (info) {
+    info.isMinimized = false;
+  }
+  const m = document.getElementById(modalId);
+  const card = m?.querySelector('.win11-window');
+  if (m) {
+    m.classList.remove('hidden');
+    m.classList.add('flex');
+  }
+  if (card) {
+    card.style.display = '';
+    win11BringToFront(card, modalId);
+  }
+  updateWin11Taskbar();
+}
+
+function win11ToggleMaximizeModal(modalId) {
+  const m = document.getElementById(modalId);
+  const card = m?.querySelector('.win11-window');
+  if (!card) return;
+
+  const info = win11OpenModals.get(modalId);
+  const isMax = card.classList.contains('is-maximized');
+  const maxIcon = card.querySelector('.win11-max-icon');
+
+  if (!isMax) {
+    // Save current bounds
+    card.dataset.prevLeft = card.style.left;
+    card.dataset.prevTop = card.style.top;
+    card.dataset.prevWidth = card.style.width;
+    card.dataset.prevHeight = card.style.height;
+
+    card.classList.add('is-maximized');
+    if (maxIcon) maxIcon.innerHTML = '&#10065;'; // restore symbol
+    if (info) info.isMaximized = true;
+    showToast('Window Maximized (Windows 11)', 'info');
+  } else {
+    card.classList.remove('is-maximized');
+    card.style.left = card.dataset.prevLeft || '';
+    card.style.top = card.dataset.prevTop || '';
+    card.style.width = card.dataset.prevWidth || '';
+    card.style.height = card.dataset.prevHeight || '';
+    if (maxIcon) maxIcon.innerHTML = '&#9634;'; // maximize symbol
+    if (info) info.isMaximized = false;
+  }
+  win11BringToFront(card, modalId);
+}
+
+function updateWin11Taskbar() {
+  const dock = document.getElementById('win11-taskbar-dock');
+  const itemsContainer = document.getElementById('win11-taskbar-items');
+  if (!dock || !itemsContainer) return;
+
+  if (win11OpenModals.size === 0) {
+    dock.classList.add('hidden');
+    itemsContainer.innerHTML = '';
+    return;
+  }
+
+  dock.classList.remove('hidden');
+  const itemsHtml = [];
+  win11OpenModals.forEach((info) => {
+    const isMin = info.isMinimized;
+    const itemClass = isMin 
+      ? 'bg-slate-100/70 dark:bg-slate-800/60 opacity-60 hover:opacity-100 text-slate-500'
+      : 'bg-blue-50 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-900/60 text-blue-700 dark:text-blue-300 font-bold';
+
+    itemsHtml.push(`
+      <button 
+        type="button" 
+        onclick="${isMin ? `win11RestoreModal('${info.modalId}')` : `win11BringToFront(document.querySelector('#${info.modalId} .win11-window'), '${info.modalId}')`}" 
+        class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs transition cursor-pointer hover:scale-105 ${itemClass}"
+        title="${info.title} (${isMin ? 'Click to Restore' : 'Active'})"
+      >
+        <span class="w-1.5 h-1.5 rounded-full ${isMin ? 'bg-slate-400' : 'bg-emerald-500'}"></span>
+        <i data-lucide="${info.icon || 'app-window'}" class="w-3.5 h-3.5"></i>
+        <span class="max-w-[120px] truncate text-[11px]">${escapeHtml(info.title)}</span>
+      </button>
+    `);
+  });
+
+  itemsContainer.innerHTML = itemsHtml.join('');
+  if (window.lucide) lucide.createIcons();
 }
 
 function escapeHtml(str) {
@@ -4294,3 +5251,14 @@ window.syncToMongoDB = syncToMongoDB;
 window.openEditComponentModal = openEditComponentModal;
 window.handleEditComponentSubmit = handleEditComponentSubmit;
 window.toggleCompFolder = toggleCompFolder;
+
+// Windows 11 Global Helpers
+window.initWin11PageResizers = initWin11PageResizers;
+window.initWin11WindowManager = initWin11WindowManager;
+window.toggleWin11SnapMenu = toggleWin11SnapMenu;
+window.applyWin11SnapLayout = applyWin11SnapLayout;
+window.toggleWin11Fullscreen = toggleWin11Fullscreen;
+window.win11MinimizeModal = win11MinimizeModal;
+window.win11RestoreModal = win11RestoreModal;
+window.win11ToggleMaximizeModal = win11ToggleMaximizeModal;
+window.win11BringToFront = win11BringToFront;
